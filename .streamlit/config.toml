@@ -1,0 +1,55 @@
+# Colores y tipografia de la app (tema de Streamlit)
+# Se definen modo claro y oscuro; el usuario puede cambiar en Settings.
+
+[theme]
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+headingFont = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
+headingFontWeights = [700, 600, 600, 600, 600, 600]
+baseRadius = "0.6rem"
+buttonRadius = "0.6rem"
+showWidgetBorder = true
+showSidebarBorder = true
+metricValueFontWeight = 700
+# menos espacio vacio arriba de la pagina (por defecto es 6rem)
+paddingTop = "1rem"
+
+[theme.light]
+primaryColor = "#0F766E"
+linkColor = "#0F766E"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F3F6F8"
+textColor = "#1E293B"
+borderColor = "#DCE3E8"
+dataframeHeaderBackgroundColor = "#E6F2F1"
+dataframeHeaderTextColor = "#134E4A"
+chartCategoricalColors = ["#0F766E", "#F59E0B", "#6366F1", "#E11D48", "#0EA5E9", "#84CC16"]
+
+[theme.light.sidebar]
+backgroundColor = "#0F2A2E"
+secondaryBackgroundColor = "#173A3F"
+textColor = "#E6F2F1"
+borderColor = "#24494E"
+primaryColor = "#0D9488"
+linkColor = "#5EEAD4"
+codeBackgroundColor = "#173A3F"
+codeTextColor = "#E6F2F1"
+
+[theme.dark]
+primaryColor = "#0D9488"
+linkColor = "#5EEAD4"
+backgroundColor = "#0B1416"
+secondaryBackgroundColor = "#13222A"
+textColor = "#E2E8F0"
+borderColor = "#22343C"
+dataframeHeaderBackgroundColor = "#13302F"
+dataframeHeaderTextColor = "#99F6E4"
+chartCategoricalColors = ["#2DD4BF", "#FBBF24", "#818CF8", "#FB7185", "#38BDF8", "#A3E635"]
+
+[theme.dark.sidebar]
+backgroundColor = "#081012"
+secondaryBackgroundColor = "#11201F"
+textColor = "#E2E8F0"
+borderColor = "#1C2E31"
+primaryColor = "#0D9488"
+linkColor = "#5EEAD4"
