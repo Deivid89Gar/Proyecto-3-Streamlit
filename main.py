@@ -5,7 +5,7 @@
 
 """Version de consola del proyecto. Ejecutar con:  python main.py"""
 
-from grafo import Dijkstra, Grafo
+from grafo import Dijkstra, Grafo, validar_nodo, validar_peso
 from io_handler import RUTA_CSV, guardar_conexion, leer_csv
 
 
@@ -15,7 +15,7 @@ from io_handler import RUTA_CSV, guardar_conexion, leer_csv
 def cargar_grafo() -> Grafo:
     """Lee nodos.csv, arma el grafo y muestra las filas con errores."""
     try:
-        grafo, conexiones, errores = leer_csv()
+        grafo, errores = leer_csv()
     except FileNotFoundError:
         print("Error: no se encontro el archivo", RUTA_CSV)
         return Grafo()
@@ -23,7 +23,7 @@ def cargar_grafo() -> Grafo:
         print("Error: no se pudo abrir nodos.csv. ¿Esta abierto en Excel?")
         return Grafo()
 
-    print(len(conexiones), "conexiones cargadas.")
+    print(len(grafo.aristas()), "conexiones cargadas.")
     for mensaje in errores:
         print("Omitida ->", mensaje)
     return grafo
@@ -33,27 +33,21 @@ def cargar_grafo() -> Grafo:
 # Ingreso interactivo de datos (manejo de errores del usuario)
 # ----------------------------------------------------------
 def pedir_nodo(mensaje: str) -> str:
-    """Pide el nombre de un nodo hasta que no este vacio."""
-    nombre = input(mensaje).strip().upper()
-    while nombre == "":
-        print("Error: el nombre del nodo no puede estar vacio.")
-        nombre = input(mensaje).strip().upper()
-    return nombre
+    """Pide el nombre de un nodo hasta que sea valido."""
+    while True:
+        try:
+            return validar_nodo(input(mensaje))
+        except ValueError as error:
+            print("Error:", error)
 
 
 def pedir_peso() -> float:
     """Pide el peso hasta que sea un numero valido y no negativo."""
     while True:
-        texto = input("Peso de la arista: ")
         try:
-            peso = float(texto)
-        except ValueError:
-            print("Error: '" + texto + "' no es un numero. Ej: 4 o 2.5")
-            continue
-        if peso < 0:
-            print("Error: el peso no puede ser negativo.")
-            continue
-        return peso
+            return validar_peso(input("Peso de la arista: "))
+        except ValueError as error:
+            print("Error:", error)
 
 
 def agregar_conexion() -> None:
@@ -61,6 +55,9 @@ def agregar_conexion() -> None:
     print("\n--- Agregar nueva conexion ---")
     origen = pedir_nodo("Nodo origen: ")
     destino = pedir_nodo("Nodo destino: ")
+    while destino == origen:
+        print("Error: el origen y el destino deben ser distintos")
+        destino = pedir_nodo("Nodo destino: ")
     peso = pedir_peso()
     try:
         guardar_conexion(origen, destino, peso)

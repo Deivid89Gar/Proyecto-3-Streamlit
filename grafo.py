@@ -1,22 +1,71 @@
 # Titulo: grafo.py - Clases Nodo, Grafo y Dijkstra (Proyecto 3)
 # Autor: David Garcia Magallon
 # Fecha: 14 de noviembre de 2026
-# Descripcion: Estructura del grafo y algoritmo de ruta mas corta.
+# Descripcion: Estructura del grafo, reglas de validacion y Dijkstra.
 
-"""Logica del grafo: no imprime ni dibuja nada, solo calcula."""
+"""Logica del grafo: no imprime ni dibuja nada, solo valida y calcula."""
 
 
+# ----------------------------------------------------------
+# Reglas de validacion (las usan io_handler.py, main.py y app.py)
+# ----------------------------------------------------------
+def validar_nodo(texto: str) -> str:
+    """Limpia el nombre de un nodo y lo regresa en mayusculas.
+
+    Lanza ValueError si esta vacio o tiene simbolos (solo se permiten
+    letras y numeros, para que no rompa el CSV ni el dibujo).
+    """
+    nombre = texto.strip().upper()
+    if nombre == "":
+        raise ValueError("el nombre del nodo no puede estar vacio")
+    if not nombre.isalnum():
+        raise ValueError(f"'{nombre}' solo puede tener letras y numeros")
+    return nombre
+
+
+def validar_peso(texto: str) -> float:
+    """Convierte el texto a un peso valido (numero no negativo).
+
+    Lanza ValueError si no es numero o si es negativo.
+    """
+    try:
+        peso = float(texto)
+    except ValueError:
+        raise ValueError(f"'{texto}' no es un numero (ej: 4 o 2.5)") from None
+    if peso < 0:
+        raise ValueError("el peso no puede ser negativo")
+    return peso
+
+
+def validar_conexion(texto_origen: str, texto_destino: str,
+                     texto_peso: str) -> tuple[str, str, float]:
+    """Valida una conexion completa y regresa (origen, destino, peso).
+
+    Lanza ValueError con un mensaje claro si algun dato no es valido.
+    """
+    origen = validar_nodo(texto_origen)
+    destino = validar_nodo(texto_destino)
+    if origen == destino:
+        raise ValueError("el origen y el destino deben ser distintos")
+    peso = validar_peso(texto_peso)
+    return origen, destino, peso
+
+
+# ----------------------------------------------------------
+# Clases del grafo
+# ----------------------------------------------------------
 class Nodo:
     """Representa una parada (nodo) de la red de transporte."""
 
     def __init__(self, nombre: str) -> None:
         """Crea un nodo con su nombre y sin vecinos."""
         self.nombre = nombre
-        self.vecinos: dict = {}
+        self.vecinos: dict[str, float] = {}
 
     def agregar_vecino(self, vecino: str, peso: float) -> None:
-        """Guarda un vecino y el peso para llegar a el."""
-        self.vecinos[vecino] = peso
+        """Guarda un vecino; si ya existia se conserva el menor peso."""
+        if vecino not in self.vecinos or peso < self.vecinos[vecino]:
+            self.vecinos[vecino] = peso
 
 
 class Grafo:
@@ -24,7 +73,7 @@ class Grafo:
 
     def __init__(self) -> None:
         """Crea un grafo vacio."""
-        self.nodos: dict = {}
+        self.nodos: dict[str, Nodo] = {}
 
     def agregar_nodo(self, nombre: str) -> None:
         """Agrega un nodo solo si todavia no existe."""
@@ -38,6 +87,19 @@ class Grafo:
         self.nodos[origen].agregar_vecino(destino, peso)
         self.nodos[destino].agregar_vecino(origen, peso)
 
+    def aristas(self) -> list[tuple[str, str, float]]:
+        """Regresa cada conexion una sola vez como (origen, destino, peso).
+
+        Es el peso que realmente usa Dijkstra, por eso la tabla y el
+        mapa se arman con esta lista y no con las filas del CSV.
+        """
+        resultado = []
+        for nombre, nodo in sorted(self.nodos.items()):
+            for vecino, peso in sorted(nodo.vecinos.items()):
+                if nombre < vecino:   # evita repetir A-B y B-A
+                    resultado.append((nombre, vecino, peso))
+        return resultado
+
 
 class Dijkstra:
     """Calcula la ruta mas corta entre dos nodos de un grafo."""
@@ -46,7 +108,7 @@ class Dijkstra:
         """Guarda el grafo con el que se va a trabajar."""
         self.grafo = grafo
 
-    def calcular(self, inicio: str, fin: str) -> tuple:
+    def calcular(self, inicio: str, fin: str) -> tuple[list[str], float]:
         """Regresa (ruta, peso_total). Si no hay ruta regresa ([], -1).
 
         Lanza KeyError si inicio o fin no existen en el grafo.
@@ -56,9 +118,9 @@ class Dijkstra:
         if fin not in self.grafo.nodos:
             raise KeyError(fin)
 
-        distancias = {}
-        anteriores = {}
-        visitados = []
+        distancias: dict[str, float] = {}
+        anteriores: dict[str, str | None] = {}
+        visitados: set[str] = set()   # set: buscar en el es instantaneo
 
         # al inicio todas las distancias son infinitas
         for nombre in self.grafo.nodos:
@@ -78,7 +140,7 @@ class Dijkstra:
             # si ya no hay nodos alcanzables, terminamos
             if actual is None:
                 break
-            visitados.append(actual)
+            visitados.add(actual)
 
             # revisar si por el nodo actual se llega mas rapido
             for vecino, peso in self.grafo.nodos[actual].vecinos.items():
@@ -91,8 +153,8 @@ class Dijkstra:
             return [], -1
 
         # reconstruir la ruta de atras para adelante
-        ruta = []
-        paso = fin
+        ruta: list[str] = []
+        paso: str | None = fin
         while paso is not None:
             ruta.insert(0, paso)
             paso = anteriores[paso]
