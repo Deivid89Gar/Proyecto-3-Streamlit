@@ -8,7 +8,7 @@
 import csv
 import os
 
-from grafo import Grafo
+from grafo import Grafo, validar_conexion
 
 # El CSV se busca junto a este archivo, sin importar desde donde se
 # ejecute el programa.
@@ -19,7 +19,7 @@ ENCABEZADOS = ["Origen", "Destino", "Peso"]
 
 def guardar_conexion(origen: str, destino: str, peso: float,
                      ruta: str = RUTA_CSV) -> None:
-    """Agrega una conexion al final del CSV (modo append 'a').
+    """Agrega una conexion ya validada al final del CSV (modo 'a').
 
     Puede lanzar PermissionError si el archivo esta abierto en Excel.
     """
@@ -32,49 +32,32 @@ def guardar_conexion(origen: str, destino: str, peso: float,
         escritor.writerow([origen, destino, peso])
 
 
-def leer_csv(ruta: str = RUTA_CSV) -> tuple:
-    """Lee el CSV y regresa (grafo, conexiones_validas, errores).
+def leer_csv(ruta: str = RUTA_CSV) -> tuple[Grafo, list[str]]:
+    """Lee el CSV y regresa (grafo, errores).
 
-    Las filas con errores se omiten y su mensaje se guarda en la lista
-    de errores. Si el archivo no existe se lanza FileNotFoundError para
-    que quien llame decida como avisarlo.
+    Cada fila se valida con las mismas reglas que el formulario; las
+    filas con errores se omiten y su mensaje se guarda en la lista.
+    Si el archivo no existe se lanza FileNotFoundError para que quien
+    llame decida como avisarlo.
     """
     grafo = Grafo()
-    conexiones = []   # filas buenas, para mostrarlas en una tabla
-    errores = []      # mensajes de las filas que se omitieron
+    errores: list[str] = []   # mensajes de las filas que se omitieron
 
     # utf-8-sig por si el archivo se guardo desde Excel
     with open(ruta, "r", newline="", encoding="utf-8-sig") as archivo:
         lector = csv.DictReader(archivo)
-        numero_fila = 1
-        for fila in lector:
-            numero_fila = numero_fila + 1
+        # la fila 1 son los encabezados, los datos empiezan en la 2
+        for numero_fila, fila in enumerate(lector, start=2):
             try:
-                origen = fila["Origen"]
-                destino = fila["Destino"]
-                texto_peso = fila["Peso"]
-
-                if origen is None or destino is None or texto_peso is None:
+                valores = [fila[columna] for columna in ENCABEZADOS]
+                if None in valores:
                     raise ValueError("a la fila le faltan columnas")
-
-                origen = origen.strip().upper()
-                destino = destino.strip().upper()
-                if origen == "" or destino == "":
-                    raise ValueError("falta el nodo origen o destino")
-
-                peso = float(texto_peso)
-                if peso < 0:
-                    raise ValueError("el peso no puede ser negativo")
-
+                origen, destino, peso = validar_conexion(*valores)
                 grafo.agregar_arista(origen, destino, peso)
-                conexiones.append(
-                    {"Origen": origen, "Destino": destino, "Peso": peso}
-                )
-
             except KeyError as error:
                 errores.append(f"Fila {numero_fila}: no existe la "
                                f"columna {error}")
             except ValueError as error:
                 errores.append(f"Fila {numero_fila}: {error}")
 
-    return grafo, conexiones, errores
+    return grafo, errores
