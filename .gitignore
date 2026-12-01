@@ -1,2 +1,7 @@
 __pycache__/
 *.pyc
+.vscode/
+# archivos temporales que SQLite crea mientras la base esta abierta
+*.db-journal
+*.db-wal
+*.db-shm

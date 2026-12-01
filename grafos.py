@@ -1,21 +1,24 @@
-# Titulo: grafo.py - Clases Nodo, Grafo y Dijkstra (Proyecto 3)
+# Titulo: grafos.py - Clases Nodo, Grafo y Dijkstra (Proyecto 4)
 # Autor: David Garcia Magallon
-# Fecha: 14 de noviembre de 2026
+# Fecha: 30 de noviembre de 2026
 # Descripcion: Estructura del grafo, reglas de validacion y Dijkstra.
 
-"""Logica del grafo: no imprime ni dibuja nada, solo valida y calcula."""
+"""Logica del grafo: no imprime, no dibuja y no toca la base de datos.
+
+Solo valida datos, guarda el grafo en memoria y calcula rutas.
+"""
 
 
 # ----------------------------------------------------------
-# Reglas de validacion (las usan io_handler.py, main.py y app.py)
+# Reglas de validacion (las usan db_handler.py y app.py)
 # ----------------------------------------------------------
 def validar_nodo(texto: str) -> str:
     """Limpia el nombre de un nodo y lo regresa en mayusculas.
 
     Lanza ValueError si esta vacio o tiene simbolos (solo se permiten
-    letras y numeros, para que no rompa el CSV ni el dibujo).
+    letras y numeros).
     """
-    nombre = texto.strip().upper()
+    nombre = str(texto).strip().upper()
     if nombre == "":
         raise ValueError("el nombre del nodo no puede estar vacio")
     if not nombre.isalnum():
@@ -23,22 +26,25 @@ def validar_nodo(texto: str) -> str:
     return nombre
 
 
-def validar_peso(texto: str) -> float:
-    """Convierte el texto a un peso valido (numero no negativo).
+def validar_peso(valor: float | str) -> float:
+    """Convierte el valor a un peso valido (numero mayor que cero).
 
-    Lanza ValueError si no es numero o si es negativo.
+    Lanza ValueError si no es numero o si es cero o negativo, porque
+    Dijkstra no funciona bien con distancias asi.
     """
     try:
-        peso = float(texto)
+        peso = float(valor)
     except ValueError:
-        raise ValueError(f"'{texto}' no es un numero (ej: 4 o 2.5)") from None
-    if peso < 0:
-        raise ValueError("el peso no puede ser negativo")
+        raise ValueError(f"'{valor}' no es un numero (ej: 4 o 2.5)") from None
+    except TypeError:
+        raise ValueError("el peso no puede estar vacio") from None
+    if peso <= 0:
+        raise ValueError("el peso debe ser mayor que cero")
     return peso
 
 
 def validar_conexion(texto_origen: str, texto_destino: str,
-                     texto_peso: str) -> tuple[str, str, float]:
+                     valor_peso: float | str) -> tuple[str, str, float]:
     """Valida una conexion completa y regresa (origen, destino, peso).
 
     Lanza ValueError con un mensaje claro si algun dato no es valido.
@@ -47,7 +53,7 @@ def validar_conexion(texto_origen: str, texto_destino: str,
     destino = validar_nodo(texto_destino)
     if origen == destino:
         raise ValueError("el origen y el destino deben ser distintos")
-    peso = validar_peso(texto_peso)
+    peso = validar_peso(valor_peso)
     return origen, destino, peso
 
 
@@ -88,11 +94,7 @@ class Grafo:
         self.nodos[destino].agregar_vecino(origen, peso)
 
     def aristas(self) -> list[tuple[str, str, float]]:
-        """Regresa cada conexion una sola vez como (origen, destino, peso).
-
-        Es el peso que realmente usa Dijkstra, por eso la tabla y el
-        mapa se arman con esta lista y no con las filas del CSV.
-        """
+        """Regresa cada conexion una sola vez como (origen, destino, peso)."""
         resultado = []
         for nombre, nodo in sorted(self.nodos.items()):
             for vecino, peso in sorted(nodo.vecinos.items()):
@@ -120,7 +122,7 @@ class Dijkstra:
 
         distancias: dict[str, float] = {}
         anteriores: dict[str, str | None] = {}
-        visitados: set[str] = set()   # set: buscar en el es instantaneo
+        visitados: set[str] = set()
 
         # al inicio todas las distancias son infinitas
         for nombre in self.grafo.nodos:

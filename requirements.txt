@@ -1,0 +1,11 @@
+# Proyecto 4 - Red de transporte con SQLite (Python 3.13.7)
+# Instalar con:  py -m pip install -r requirements.txt
+#
+# sqlite3 no se instala: viene incluido con Python (version SQLite 3.50.4).
+
+# Interfaz web: formularios, selectores, tablas y dibujo del grafo
+streamlit==1.67.0
+# Leer la consulta JOIN de SQLite como tabla y migrar el CSV anterior
+pandas==3.0.6
+# Revisar que el codigo cumpla el estilo PEP 8
+flake8==7.5.0

@@ -1,23 +1,28 @@
-# Titulo: app.py - Interfaz web de la red de transporte (Proyecto 3)
+# Titulo: app.py - Interfaz web de la red de transporte (Proyecto 4)
 # Autor: David Garcia Magallon
-# Fecha: 14 de noviembre de 2026
-# Descripcion: Frontend en Streamlit sobre grafo.py e io_handler.py.
+# Fecha: 30 de noviembre de 2026
+# Descripcion: Frontend en Streamlit. La interfaz no se conecta
+#              directamente a la base de datos; usa las funciones de
+#              db_handler.py.
 
 """Capa visual del proyecto. Ejecutar con:  streamlit run app.py
 
-La logica vive en grafo.py (validaciones, Grafo y Dijkstra) y en
-io_handler.py (lectura y escritura de nodos.csv); aqui solo se arma la
-interfaz. Cada pestana se dibuja con su propia funcion.
+- grafos.py: validaciones, Grafo y Dijkstra.
+- db_handler.py: base de datos nodos.db (esquema, JOIN y CRUD).
+- app.py (este archivo): solo arma la interfaz.
+
+La base se consulta una vez y el grafo queda en st.session_state; solo
+se vuelve a consultar despues de guardar, editar o eliminar algo.
 """
 
-import pandas as pd
 import streamlit as st
 
-from grafo import Dijkstra, Grafo, validar_conexion, validar_nodo
-from io_handler import RUTA_CSV, guardar_conexion, leer_csv
+from db_handler import (RUTA_DB, ConexionDuplicadaError, ErrorBaseDatos,
+                        actualizar_peso, cargar_red, eliminar_conexion,
+                        exportar_csv, inicializar_bd, insertar_conexion)
+from grafos import Dijkstra, Grafo
 
-# Alto maximo de los mapas del grafo (en pixeles). Si se ven muy grandes
-# o muy chicos en tu pantalla, cambia este numero.
+# Alto maximo de los mapas del grafo (en pixeles).
 ALTO_MAPA = 360
 
 
@@ -37,8 +42,7 @@ def dibujar_grafo(aristas: list[tuple[str, str, float]],
                   ruta: list[str]) -> str:
     """Arma el dibujo del grafo en lenguaje DOT (Graphviz).
 
-    Recibe las aristas de grafo.aristas() (una por par de nodos). Si se
-    pasa una ruta, sus nodos y aristas se pintan de color.
+    Si se pasa una ruta, sus nodos y aristas se pintan de color.
     """
     color = colores_grafo()
 
@@ -81,33 +85,55 @@ def dibujar_grafo(aristas: list[tuple[str, str, float]],
 
 
 # ----------------------------------------------------------
-# Estado de la sesion
+# Estado de la sesion (memoria RAM)
 # ----------------------------------------------------------
+def sincronizar_memoria() -> bool:
+    """Vuelve a leer nodos.db (JOIN) y actualiza st.session_state.
+
+    Se llama al abrir la app y despues de cada cambio en la base.
+    Regresa True si la lectura salio bien.
+    """
+    try:
+        grafo, registros = cargar_red()
+    except ErrorBaseDatos as error:
+        st.error(f"No se pudo leer nodos.db: {error}. Si esta abierta en "
+                 "DBeaver, guarda o descarta los cambios pendientes.",
+                 icon=":material/database:")
+        return False
+    except ValueError as error:
+        st.warning(f"Hay un dato invalido en nodos.db ({error}). "
+                   "Corrigelo desde DBeaver.", icon=":material/warning:")
+        return False
+
+    st.session_state.grafo = grafo
+    st.session_state.conexiones = registros
+    return True
+
+
 def cargar_en_sesion() -> None:
-    """Lee nodos.csv una sola vez y guarda el grafo en session_state.
+    """Prepara la base y el grafo una sola vez por sesion.
 
     Streamlit vuelve a correr todo el script en cada clic; con este if
-    el CSV se lee solo la primera vez y el grafo se queda en memoria.
+    la base se consulta solo la primera vez.
     """
     if "grafo" in st.session_state:
         return
 
     # respaldo: si algo falla se trabaja con un grafo vacio
     st.session_state.grafo = Grafo()
-    st.session_state.errores = []
+    st.session_state.conexiones = []
+    st.session_state.avisos = []
     try:
-        grafo, errores = leer_csv(RUTA_CSV)
-        st.session_state.grafo = grafo
-        st.session_state.errores = errores
-    except FileNotFoundError:
-        st.warning("Todavia no existe nodos.csv. Se creara al guardar la "
-                   "primera conexion.", icon=":material/draft:")
-    except PermissionError:
-        st.error("No se pudo abrir nodos.csv. ¿Esta abierto en Excel?",
+        st.session_state.avisos = inicializar_bd()
+    except ErrorBaseDatos as error:
+        st.error(f"No se pudo preparar nodos.db: {error}",
+                 icon=":material/database:")
+        return
+    except OSError as error:
+        st.error(f"No se pudo abrir un archivo: {error}",
                  icon=":material/lock:")
-    except UnicodeDecodeError:
-        st.error("nodos.csv no esta guardado en UTF-8.",
-                 icon=":material/error:")
+        return
+    sincronizar_memoria()
 
 
 # ----------------------------------------------------------
@@ -118,74 +144,73 @@ def mostrar_encabezado() -> None:
     st.title("Red de transporte", icon=":material/route:")
     st.markdown(
         ":primary-badge[:material/school: Programacion III] "
-        ":gray-badge[Proyecto 3] "
-        ":blue-badge[:material/description: Archivos CSV] "
+        ":gray-badge[Proyecto 4] "
+        ":blue-badge[:material/database: SQLite] "
         ":violet-badge[:material/alt_route: Dijkstra]"
     )
-    st.caption("Registra conexiones entre estaciones, guardalas en disco y "
-               "encuentra la ruta mas corta.")
+    st.caption("Registra conexiones entre estaciones, guardalas en una base "
+               "de datos SQLite y encuentra la ruta mas corta.")
 
 
 def mostrar_barra_lateral() -> None:
-    """Barra lateral: informacion, recarga y descarga del CSV."""
+    """Barra lateral: informacion, recarga y descarga de datos."""
     with st.sidebar:
         st.header("Acerca del proyecto", icon=":material/info:")
         st.markdown(
-            "Esta app guarda conexiones entre nodos en **nodos.csv** "
-            "y calcula la ruta mas corta con el algoritmo de **Dijkstra**."
+            "Las conexiones se guardan en **nodos.db** (tablas `nodos` y "
+            "`conexiones`) y la ruta se calcula con **Dijkstra**."
         )
 
-        st.subheader("Archivo de datos", icon=":material/folder_open:")
-        # boton para volver a leer el CSV (por si se edito a mano)
-        if st.button("Recargar desde CSV", icon=":material/refresh:",
+        st.subheader("Base de datos", icon=":material/database:")
+        st.caption("Ruta del archivo (para abrirlo en DBeaver):")
+        st.code(RUTA_DB, language=None, wrap_lines=True)
+        # por si se edito la base desde DBeaver
+        if st.button("Recargar desde nodos.db", icon=":material/refresh:",
                      width="stretch"):
-            del st.session_state.grafo   # al borrarlo, cargar_en_sesion()
-            st.rerun()                   # vuelve a leer el archivo
+            if sincronizar_memoria():
+                st.toast("Datos recargados desde nodos.db",
+                         icon=":material/check_circle:")
 
-        # boton para descargar el archivo CSV actual
-        try:
-            with open(RUTA_CSV, "r", encoding="utf-8-sig") as archivo:
-                contenido = archivo.read()
-            st.download_button("Descargar nodos.csv", data=contenido,
-                               file_name="nodos.csv", mime="text/csv",
-                               icon=":material/download:", width="stretch")
-        except FileNotFoundError:
-            st.caption("Todavia no existe nodos.csv")
+        st.download_button(
+            "Descargar conexiones (CSV)",
+            data=exportar_csv(st.session_state.conexiones),
+            file_name="conexiones.csv", mime="text/csv",
+            icon=":material/download:", width="stretch")
 
         st.space("medium")
         st.caption(":material/person: David Garcia Magallon  \n"
-                   "Programacion III - Unidad 3 - Proyecto 3")
+                   "Programacion III - Unidad 4 - Proyecto 4")
 
 
-def mostrar_resumen(grafo: Grafo, errores: list[str]) -> None:
-    """Tarjetas con el numero de nodos, conexiones y filas con error."""
+def mostrar_resumen(grafo: Grafo) -> None:
+    """Tarjetas con el numero de nodos y conexiones."""
     with st.container(horizontal=True):
         st.metric(":material/radio_button_checked: Nodos",
                   len(grafo.nodos), border=True)
         st.metric(":material/timeline: Conexiones",
                   len(grafo.aristas()), border=True)
-        st.metric(":material/report: Filas con error",
-                  len(errores), border=True)
 
 
 # ----------------------------------------------------------
-# Pestana 1: agregar conexion
+# Pestana 1: registrar conexion (Create)
 # ----------------------------------------------------------
 def mostrar_agregar(grafo: Grafo) -> None:
     """Formulario para registrar una conexion nueva."""
     st.subheader("Nueva conexion", icon=":material/add_road:")
-    st.caption("La conexion se guarda en nodos.csv y se agrega al grafo en "
-               "memoria. Los nombres solo llevan letras y numeros y se "
-               "convierten a mayusculas.")
-    # st.form hace que todo se envie junto al presionar el boton
+    st.caption("Elige un nodo de la lista o escribe uno nuevo. Los nombres "
+               "solo llevan letras y numeros y se guardan en mayusculas.")
+    nodos = sorted(grafo.nodos)
     with st.form("form_conexion", clear_on_submit=True):
         c1, c2, c3 = st.columns(3)
-        texto_origen = c1.text_input("Nodo origen", placeholder="Ej: A",
-                                     icon=":material/trip_origin:")
-        texto_destino = c2.text_input("Nodo destino", placeholder="Ej: B",
-                                      icon=":material/location_on:")
-        texto_peso = c3.text_input("Peso", placeholder="Ej: 4 o 2.5",
-                                   icon=":material/scale:")
+        origen = c1.selectbox("Nodo origen", nodos, index=None,
+                              accept_new_options=True,
+                              placeholder="Elige o escribe")
+        destino = c2.selectbox("Nodo destino", nodos, index=None,
+                               accept_new_options=True,
+                               placeholder="Elige o escribe")
+        # min_value impide pesos de cero o negativos desde la interfaz
+        peso = c3.number_input("Peso", min_value=0.1, value=1.0, step=0.5,
+                               format="%.1f")
         enviado = st.form_submit_button("Guardar conexion",
                                         icon=":material/save:",
                                         type="primary")
@@ -193,106 +218,158 @@ def mostrar_agregar(grafo: Grafo) -> None:
         return
 
     try:
-        # mismas reglas que se usan al leer el CSV y en la consola
-        origen, destino, peso = validar_conexion(texto_origen,
-                                                 texto_destino, texto_peso)
+        # db_handler limpia con strip(), valida y hace el INSERT
+        origen, destino, peso = insertar_conexion(origen or "",
+                                                  destino or "", peso)
     except ValueError as error:
-        st.error(f"Error: {error}", icon=":material/error:")
+        st.warning(f"Revisa los datos: {error}.", icon=":material/edit:")
+        return
+    except ConexionDuplicadaError as error:
+        st.warning(f"No se guardo: {error}. Para cambiar su peso usa la "
+                   "pestana "
+                   "'Editar / eliminar'.", icon=":material/content_copy:")
+        return
+    except ErrorBaseDatos as error:
+        st.error(f"Error de base de datos: {error}",
+                 icon=":material/database:")
         return
 
-    try:
-        # 1) se guarda en el archivo (persistencia en disco)
-        guardar_conexion(origen, destino, peso, RUTA_CSV)
-    except PermissionError:
-        st.error("No se pudo guardar: nodos.csv esta abierto en otro "
-                 "programa (¿Excel?).", icon=":material/lock:")
-        return
-
-    # 2) se agrega al grafo en memoria (persistencia en RAM)
-    grafo.agregar_arista(origen, destino, peso)
-    # st.toast muestra un aviso flotante que sigue tras recargar
-    st.toast(f"Conexion {origen} - {destino} (peso {peso:g}) guardada en "
-             f"nodos.csv", icon=":material/check_circle:")
-    st.rerun()  # recargar la pagina para ver la conexion nueva
+    # la base cambio: se actualiza la memoria RAM
+    if sincronizar_memoria():
+        st.toast(f"Conexion {origen} - {destino} (peso {peso:g}) guardada "
+                 "en nodos.db", icon=":material/check_circle:")
+        st.rerun()
 
 
 # ----------------------------------------------------------
-# Pestana 2: ver la red
+# Pestana 2: ver la red (Read)
 # ----------------------------------------------------------
-def mostrar_red(grafo: Grafo, errores: list[str]) -> None:
-    """Mapa del grafo y tabla de conexiones (con pandas)."""
-    aristas = grafo.aristas()
-    if len(aristas) == 0:
+def mostrar_red(grafo: Grafo, conexiones: list[dict]) -> None:
+    """Mapa del grafo y tabla con los registros de la base."""
+    if len(conexiones) == 0:
         st.info("No hay conexiones. Agrega una en la primera pestana.",
                 icon=":material/info:")
-    else:
-        col_grafo, col_tabla = st.columns([3, 2], gap="medium")
-        with col_grafo:
-            with st.container(border=True):
-                st.subheader("Mapa de la red", icon=":material/hub:")
-                st.graphviz_chart(dibujar_grafo(aristas, []),
-                                  width="stretch", height=ALTO_MAPA,
-                                  alt="Grafo de la red de transporte")
-        with col_tabla:
-            with st.container(border=True):
-                st.subheader("Conexiones", icon=":material/table_rows:")
-                # la tabla se arma como DataFrame de pandas
-                tabla = pd.DataFrame(aristas,
-                                     columns=["Origen", "Destino", "Peso"])
-                st.dataframe(
-                    tabla, hide_index=True, width="stretch",
-                    column_config={
-                        "Peso": st.column_config.NumberColumn(
-                            "Peso", format="%.1f"),
-                    },
-                    alt="Tabla de conexiones de la red",
-                )
-                st.caption("Si una conexion aparece varias veces en el "
-                           "CSV se conserva el menor peso.")
+        return
 
-    # filas que se omitieron por tener errores
-    if len(errores) > 0:
-        with st.expander(f"Filas omitidas del CSV ({len(errores)})",
-                         icon=":material/warning:"):
-            for mensaje in errores:
+    col_grafo, col_tabla = st.columns([3, 2], gap="medium")
+    with col_grafo:
+        with st.container(border=True):
+            st.subheader("Mapa de la red", icon=":material/hub:")
+            st.graphviz_chart(dibujar_grafo(grafo.aristas(), []),
+                              width="stretch", height=ALTO_MAPA,
+                              alt="Grafo de la red de transporte")
+    with col_tabla:
+        with st.container(border=True):
+            st.subheader("Registros en nodos.db",
+                         icon=":material/table_rows:")
+            st.dataframe(
+                conexiones, hide_index=True, width="stretch",
+                column_config={
+                    "id_conexion": st.column_config.NumberColumn("ID"),
+                    "origen": "Origen",
+                    "destino": "Destino",
+                    "peso": st.column_config.NumberColumn(
+                        "Peso", format="%.1f"),
+                },
+                alt="Tabla de conexiones guardadas",
+            )
+            st.caption("Consulta con JOIN entre las tablas conexiones y "
+                       "nodos.")
+
+    avisos = st.session_state.avisos
+    if len(avisos) > 0:
+        with st.expander(f"Filas del CSV anterior que no se migraron "
+                         f"({len(avisos)})", icon=":material/warning:"):
+            for mensaje in avisos:
                 st.warning(mensaje, icon=":material/warning:")
 
 
 # ----------------------------------------------------------
-# Pestana 3: ruta mas corta (Dijkstra)
+# Pestana 3: editar o eliminar (Update / Delete)
 # ----------------------------------------------------------
-def mostrar_ruta(grafo: Grafo) -> None:
-    """Formulario con st.text_input para pedir la ruta y calcularla."""
-    if len(grafo.nodos) == 0:
-        st.info("No hay nodos cargados, agrega conexiones primero.",
-                icon=":material/info:")
+def describir(conexion: dict) -> str:
+    """Texto corto de una conexion para mostrarla en la lista."""
+    return (f"#{conexion['id_conexion']}  {conexion['origen']} - "
+            f"{conexion['destino']}  (peso {conexion['peso']:g})")
+
+
+def mostrar_editar(conexiones: list[dict]) -> None:
+    """Permite cambiar el peso de una conexion o borrarla."""
+    if len(conexiones) == 0:
+        st.info("No hay conexiones para editar.", icon=":material/info:")
         return
 
-    # los nodos se escriben a mano con st.text_input
+    st.subheader("Editar o eliminar una conexion", icon=":material/edit:")
+    elegida = st.selectbox("Conexion", conexiones, format_func=describir)
+    # la key incluye el id para que el valor cambie al elegir otra
+    nuevo_peso = st.number_input("Nuevo peso", min_value=0.1,
+                                 value=float(elegida["peso"]), step=0.5,
+                                 format="%.1f",
+                                 key=f"peso_{elegida['id_conexion']}")
+    with st.container(horizontal=True):
+        guardar = st.button("Guardar peso", icon=":material/save:",
+                            type="primary")
+        borrar = st.button("Eliminar conexion", icon=":material/delete:")
+    if not (guardar or borrar):
+        return
+
+    try:
+        if guardar:
+            actualizar_peso(elegida["id_conexion"], nuevo_peso)
+            mensaje = f"Peso actualizado a {nuevo_peso:g}"
+        else:
+            eliminar_conexion(elegida["id_conexion"])
+            mensaje = (f"Conexion {elegida['origen']} - "
+                       f"{elegida['destino']} eliminada")
+    except ValueError as error:
+        st.warning(f"Revisa los datos: {error}.", icon=":material/edit:")
+        return
+    except ErrorBaseDatos as error:
+        st.error(f"Error de base de datos: {error}",
+                 icon=":material/database:")
+        return
+
+    if sincronizar_memoria():
+        st.toast(mensaje, icon=":material/check_circle:")
+        st.rerun()
+
+
+# ----------------------------------------------------------
+# Pestana 4: ruta mas corta (Dijkstra)
+# ----------------------------------------------------------
+def mostrar_ruta(grafo: Grafo) -> None:
+    """Selectores con los nodos en memoria y calculo de la ruta."""
+    nodos = sorted(grafo.nodos)
+    if len(nodos) < 2:
+        st.info("Se necesitan al menos dos nodos. Agrega conexiones "
+                "primero.", icon=":material/info:")
+        return
+
+    # los selectores se llenan con los nodos guardados en session_state
     with st.form("form_ruta"):
         c1, c2, c3 = st.columns([2, 2, 1], vertical_alignment="bottom")
-        texto_inicio = c1.text_input("Nodo de inicio", placeholder="Ej: A",
-                                     icon=":material/trip_origin:")
-        texto_fin = c2.text_input("Nodo de destino", placeholder="Ej: W",
-                                  icon=":material/location_on:")
+        inicio = c1.selectbox("Nodo de inicio", nodos, index=None,
+                              placeholder="Elige un nodo")
+        fin = c2.selectbox("Nodo de destino", nodos, index=None,
+                           placeholder="Elige un nodo")
         calcular = c3.form_submit_button("Calcular ruta",
                                          icon=":material/play_arrow:",
                                          type="primary", width="stretch")
-    st.caption("Nodos disponibles: " + ", ".join(sorted(grafo.nodos)))
     if not calcular:
         return
 
     try:
-        inicio = validar_nodo(texto_inicio)
-        fin = validar_nodo(texto_fin)
-        # calcular() lanza KeyError si un nodo no existe
+        if inicio is None or fin is None:
+            raise ValueError("elige el nodo de inicio y el de destino")
+        if inicio == fin:
+            raise ValueError("el inicio y el destino deben ser distintos")
         ruta, peso_total = Dijkstra(grafo).calcular(inicio, fin)
     except ValueError as error:
         st.warning(f"Revisa los datos: {error}.", icon=":material/edit:")
         return
     except KeyError as error:
-        st.error(f"El nodo {error} no existe en la red. Revisa la lista de "
-                 f"nodos disponibles.", icon=":material/wrong_location:")
+        st.error(f"El nodo {error} ya no existe. Recarga los datos.",
+                 icon=":material/wrong_location:")
         return
 
     if len(ruta) == 0:
@@ -305,7 +382,6 @@ def mostrar_ruta(grafo: Grafo) -> None:
 def mostrar_resultado_ruta(grafo: Grafo, ruta: list[str],
                            peso_total: float) -> None:
     """Muestra la ruta encontrada: recorrido, metricas, mapa y tramos."""
-    # la ruta como "insignias" unidas por flechas
     st.markdown(" :material/arrow_forward: ".join(
         f":primary-badge[{nodo}]" for nodo in ruta))
 
@@ -324,15 +400,12 @@ def mostrar_resultado_ruta(grafo: Grafo, ruta: list[str],
                 height=ALTO_MAPA,
                 alt=f"Ruta mas corta de {ruta[0]} a {ruta[-1]}")
     with col_tramos:
-        # detalle de cada tramo con su peso
-        tramos = []
-        for a, b in zip(ruta, ruta[1:]):
-            tramos.append({"Tramo": f"{a} → {b}",
-                           "Peso": grafo.nodos[a].vecinos[b]})
+        # detalle de cada tramo como lista de diccionarios
+        tramos = [{"Tramo": f"{a} → {b}", "Peso": grafo.nodos[a].vecinos[b]}
+                  for a, b in zip(ruta, ruta[1:])]
         peso_max = max([t["Peso"] for t in tramos] + [1])
-        tabla_tramos = pd.DataFrame(tramos, columns=["Tramo", "Peso"])
         st.dataframe(
-            tabla_tramos, hide_index=True, width="stretch",
+            tramos, hide_index=True, width="stretch",
             column_config={
                 "Peso": st.column_config.ProgressColumn(
                     "Peso", format="%.1f", min_value=0,
@@ -351,23 +424,24 @@ def main() -> None:
                        page_icon=":material/route:", layout="wide")
     mostrar_encabezado()
     cargar_en_sesion()
+    mostrar_barra_lateral()   # puede recargar la memoria desde la base
 
     grafo = st.session_state.grafo
-    errores = st.session_state.errores
+    conexiones = st.session_state.conexiones
+    mostrar_resumen(grafo)
 
-    mostrar_barra_lateral()
-    mostrar_resumen(grafo, errores)
-
-    # pestanas: una por cada opcion del menu de main.py
-    tab_agregar, tab_red, tab_ruta = st.tabs([
-        ":material/add_circle: Agregar conexion",
+    tab_agregar, tab_red, tab_editar, tab_ruta = st.tabs([
+        ":material/add_circle: Registrar conexion",
         ":material/hub: Ver red",
+        ":material/edit: Editar / eliminar",
         ":material/directions: Ruta mas corta",
     ])
     with tab_agregar:
         mostrar_agregar(grafo)
     with tab_red:
-        mostrar_red(grafo, errores)
+        mostrar_red(grafo, conexiones)
+    with tab_editar:
+        mostrar_editar(conexiones)
     with tab_ruta:
         mostrar_ruta(grafo)
 
